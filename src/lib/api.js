@@ -602,6 +602,11 @@ export async function listProjectFees() {
       committed: b.committed, released: b.released, pending: b.pending,
       pendingN: b.pendingN, releasedN: b.releasedN, overdueN: b.overdueN, holdN: b.holdN,
       releasedPct: b.committed ? Math.round((b.released / b.committed) * 100) : 0,
+      // For the owner's profit view: project value (quotation) and what the
+      // client has paid so far (received_payments is [{amount, date, note}]).
+      quotation: Number(p.quotation) || 0,
+      received: (Array.isArray(p.received_payments) ? p.received_payments : [])
+        .reduce((s, r) => s + (Number(r?.amount) || 0), 0),
       fees_marked_complete_at: p.fees_marked_complete_at || null,
       fees_marked_complete_by_name: p.marker?.full_name || null,
     };

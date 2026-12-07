@@ -1925,7 +1925,8 @@ export default function App() {
       onUpload={CAN_EDIT(role) ? () => setSheet('uploadDoc') : null} onOpenDoc={handleOpenDoc} />;
     if (tab === 'fees')      return <FeesScreen fees={IS_LIVE ? fees : undefined} onOpenProject={p => push({ type: 'feesDetail', project: p })} isOwner={role === 'owner'} pendingCount={pendingFees} onSetFeesComplete={role === 'owner' && IS_LIVE ? handleSetFeesComplete : null}
       onOpenCommission={CAN_EDIT(role) ? () => push({ type: 'commissions' }) : null}
-      commissionPending={role === 'owner' ? commissionPending : 0} />;
+      commissionPending={role === 'owner' ? commissionPending : 0}
+      commissions={role === 'owner' ? commissions : []} />;
     if (tab === 'more')      return <MoreScreen role={role} profile={me}
       onUsers={() => push({ type: 'users' })} onTeam={() => push({ type: 'team', project: currentProject })}
       onAddAccount={IS_LIVE ? () => setSheet('invite') : null}

@@ -57,12 +57,34 @@ export function ProjectsScreen({ role, projects = INH_DATA.projects, onOpenProje
 }
 
 /* =================== FEES — overview (OWNER ONLY) =================== */
-export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = true, pendingCount = 0, onSetFeesComplete, onOpenCommission, commissionPending = 0 }) {
+export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = true, pendingCount = 0, onSetFeesComplete, onOpenCommission, commissionPending = 0, commissions = [] }) {
   const [filter, setFilter] = useState('All');
   const [busyId, setBusyId] = useState(null);
-  const totals = fees.reduce((a, p) => ({
-    committed: a.committed + p.committed, released: a.released + p.released, pending: a.pending + p.pending,
-  }), { committed: 0, released: 0, pending: 0 });
+  // Staff commission per project (owner profit view). "Not released"
+  // claims are not a cost, so only pending + released count.
+  const commByProject = {};
+  commissions.forEach(c => {
+    if (!c.project_id || c.status === 'not_released') return;
+    const b = commByProject[c.project_id] || (commByProject[c.project_id] = { total: 0, released: 0 });
+    b.total += Number(c.amount) || 0;
+    if (c.status === 'released') b.released += Number(c.amount) || 0;
+  });
+  const profitOf = (p) => {
+    const value = Number(p.quotation) || 0;
+    const comm = commByProject[p.id]?.total || 0;
+    const profit = value - (p.committed || 0) - comm;
+    return { value, comm, commReleased: commByProject[p.id]?.released || 0, profit, margin: value > 0 ? (profit / value) * 100 : null };
+  };
+  const totals = fees.reduce((a, p) => {
+    const pr = profitOf(p);
+    return {
+      committed: a.committed + p.committed, released: a.released + p.released, pending: a.pending + p.pending,
+      value: a.value + pr.value, comm: a.comm + pr.comm,
+      // Profit total only over projects that have a quotation, otherwise
+      // a missing quotation would show as a big loss.
+      profit: a.profit + (pr.value > 0 ? pr.profit : 0),
+    };
+  }, { committed: 0, released: 0, pending: 0, value: 0, comm: 0, profit: 0 });
   // A project is "Complete" when the owner has manually marked it OR
   // every committed ringgit has been released (pending === 0 with any
   // committed value). Everything else is "Pending".
@@ -109,6 +131,22 @@ export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = 
               <div className="inh-figure" style={{ fontSize: 16, color: 'var(--inh-lime)', marginTop: 2 }}>{rm(totals.pending)}</div>
             </div>
           </div>
+          {isOwner && (
+            <div style={{ display: 'flex', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 140px', background: 'rgba(255,255,255,0.06)', borderRadius: 12, padding: '11px 13px' }}>
+                <div style={{ fontSize: 11, color: 'var(--on-dark-2)', fontWeight: 600 }}>Project value (quotation)</div>
+                <div className="inh-figure" style={{ fontSize: 16, color: 'var(--on-dark)', marginTop: 2 }}>{rm(totals.value)}</div>
+              </div>
+              <div style={{ flex: '1 1 140px', background: 'rgba(255,255,255,0.06)', borderRadius: 12, padding: '11px 13px' }}>
+                <div style={{ fontSize: 11, color: 'var(--on-dark-2)', fontWeight: 600 }}>Staff commission</div>
+                <div className="inh-figure" style={{ fontSize: 16, color: 'var(--on-dark)', marginTop: 2 }}>{rm(totals.comm)}</div>
+              </div>
+              <div style={{ flex: '1 1 140px', background: 'rgba(214,224,60,0.14)', border: '1px solid rgba(214,224,60,0.35)', borderRadius: 12, padding: '11px 13px' }}>
+                <div style={{ fontSize: 11, color: 'var(--on-dark-2)', fontWeight: 600 }}>Est. profit</div>
+                <div className="inh-figure" style={{ fontSize: 16, color: totals.profit < 0 ? '#ff8a7a' : 'var(--inh-lime)', marginTop: 2 }}>{rm(totals.profit)}</div>
+              </div>
+            </div>
+          )}
         </div>
 
         {onOpenCommission && (
@@ -160,6 +198,29 @@ export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = 
                 <div style={{ textAlign: 'right' }}><div className="meta">Pending release</div><div className="inh-figure" style={{ fontSize: 16, color: complete ? 'var(--success)' : 'var(--warning)' }}>{rmk(p.pending)}</div></div>
               </div>
               <ProgressBar pct={p.releasedPct} green={complete} />
+              {isOwner && (() => {
+                const pr = profitOf(p);
+                const row = (label, val, opts = {}) => (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 13, ...(opts.style || {}) }}>
+                    <span style={{ color: 'var(--fg-2)' }}>{label}</span>
+                    <span style={{ fontWeight: 700, color: opts.color || 'var(--fg-1)' }}>{val}</span>
+                  </div>
+                );
+                return (
+                  <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--surface-2)', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {row('Project value', pr.value > 0 ? rm(pr.value) : '—')}
+                    {row('− Contractor fees', rm(p.committed || 0) + ((p.released || 0) < (p.committed || 0) ? ` (${rm(p.released || 0)} released)` : ''))}
+                    {row('− Staff commission', rm(pr.comm) + (pr.comm > 0 && pr.commReleased < pr.comm ? ` (${rm(pr.commReleased)} released)` : ''))}
+                    {pr.value > 0 ? (
+                      row('Est. profit', <>{rm(pr.profit)}{pr.margin != null && <span style={{ fontWeight: 600, fontSize: 12, marginLeft: 6 }}>({pr.margin.toFixed(1)}%)</span>}</>,
+                        { color: pr.profit < 0 ? 'var(--error)' : 'var(--success)', style: { borderTop: '1px dashed var(--border-strong)', paddingTop: 6, marginTop: 2, fontSize: 14 } })
+                    ) : (
+                      <div className="meta" style={{ borderTop: '1px dashed var(--border-strong)', paddingTop: 6, marginTop: 2 }}>Add the quotation in the project's Client Status to see profit.</div>
+                    )}
+                    {(p.received || 0) > 0 && row('Collected from client', rm(p.received), { style: { fontSize: 12 } })}
+                  </div>
+                );
+              })()}
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, alignItems: 'center' }}>
                 <span className="meta">
                   {p.releasedPct}% released to contractors
