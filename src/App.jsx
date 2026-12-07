@@ -1760,9 +1760,23 @@ export default function App() {
   const handleSetCommissionStatus = async (id, status, note) => { const row = await api.setCommissionStatus(id, status, note); upsertCommission(row); return row; };
   const handleDeleteCommission = async (id) => { await api.deleteCommission(id); setCommissions(cs => cs.filter(c => c.id !== id)); };
   const commissionPending = IS_LIVE ? commissions.filter(c => c.status === 'pending').length : 1;
+  // Shared by the full commission screen and the per-project section on
+  // the project's Fees page.
+  const commissionProps = {
+    commissions: IS_LIVE ? commissions : undefined,
+    isOwner: role === 'owner',
+    projects: IS_LIVE ? projects : INH_DATA.projects,
+    meId: profile?.id,
+    staff: (IS_LIVE ? users : INH_DATA.users).filter(u => u.role === 'admin' || u.role === 'owner')
+      .sort((a, b) => (a.role === b.role ? String(a.name).localeCompare(String(b.name)) : a.role === 'admin' ? -1 : 1)),
+    onAdd: IS_LIVE ? handleAddCommission : null,
+    onUpdate: IS_LIVE ? handleUpdateCommission : null,
+    onSetStatus: IS_LIVE && role === 'owner' ? handleSetCommissionStatus : null,
+    onDelete: IS_LIVE ? handleDeleteCommission : null,
+  };
   // Refresh when the Fees tab or the commission screen opens so the boss
   // sees claims staff added from their own phones since the app loaded.
-  const onCommissionView = auth === 'in' && (top?.type === 'commissions' || (tab === 'fees' && !top));
+  const onCommissionView = auth === 'in' && (top?.type === 'commissions' || top?.type === 'feesDetail' || (tab === 'fees' && !top));
   useEffect(() => {
     if (!IS_LIVE || !onCommissionView) return;
     let active = true;
@@ -1843,16 +1857,13 @@ export default function App() {
           onDelete={role === 'owner' ? handleDeletePayment : null}
           onApprove={role === 'owner' ? handleApprovePayment : null}
           isOwner={role === 'owner'}
-          canSetStatus={role === 'owner'} />;
+          canSetStatus={role === 'owner'}
+          commissions={IS_LIVE ? commissions : []}
+          commissionSection={CAN_EDIT(role)
+            ? <CommissionsScreen projectId={top.project?.id} {...commissionProps} />
+            : null} />;
       if (top.type === 'commissions')
-        return <CommissionsScreen commissions={IS_LIVE ? commissions : undefined}
-          isOwner={role === 'owner'} projects={IS_LIVE ? projects : INH_DATA.projects} meId={profile?.id}
-          staff={(IS_LIVE ? users : INH_DATA.users).filter(u => u.role === 'admin' || u.role === 'owner')
-            .sort((a, b) => (a.role === b.role ? String(a.name).localeCompare(String(b.name)) : a.role === 'admin' ? -1 : 1))}
-          onAdd={IS_LIVE ? handleAddCommission : null}
-          onUpdate={IS_LIVE ? handleUpdateCommission : null}
-          onSetStatus={IS_LIVE && role === 'owner' ? handleSetCommissionStatus : null}
-          onDelete={IS_LIVE ? handleDeleteCommission : null} />;
+        return <CommissionsScreen {...commissionProps} />;
       if (top.type === 'plan')
         return <PlanScreen users={IS_LIVE ? users : INH_DATA.users} projects={IS_LIVE ? projects : INH_DATA.projects} storageBytes={storageBytes} />;
       if (top.type === 'backup')

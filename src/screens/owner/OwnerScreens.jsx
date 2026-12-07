@@ -260,12 +260,17 @@ const DEMO_COMMISSIONS = [
 ];
 const COMMISSION_LABEL = { pending: 'Pending', released: 'Released', not_released: 'Not released' };
 
-export function CommissionsScreen({ commissions: listProp, isOwner = false, projects = [], staff = [], meId, onAdd, onUpdate, onSetStatus, onDelete }) {
+/* projectId = embedded mode: a compact "Staff commission" section for one
+   project (used inside the project's Fees page), with the same add / edit /
+   release / not-release actions as the full screen. */
+export function CommissionsScreen({ commissions: listProp, isOwner = false, projects = [], staff = [], meId, onAdd, onUpdate, onSetStatus, onDelete, projectId = null }) {
+  const embedded = !!projectId;
   const [rawList, setList] = useState(listProp || DEMO_COMMISSIONS);
   useEffect(() => { if (listProp) setList(listProp); }, [listProp]);
   // Staff only ever see their own commission. The database already enforces
   // this (RLS); filtering here too is a second safety net.
-  const list = (!isOwner && meId) ? rawList.filter(c => c.staff_id === meId) : rawList;
+  const list = ((!isOwner && meId) ? rawList.filter(c => c.staff_id === meId) : rawList)
+    .filter(c => !embedded || c.project_id === projectId);
   const [filter, setFilter] = useState('All');
   const [form, setForm] = useState(null);       // null | { c } (c null = add)
   const [decide, setDecide] = useState(null);   // { c, status }
@@ -342,15 +347,22 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
   };
 
   return (
-    <div className="inh-scroll" style={{ position: 'relative' }}>
-      <div className="inh-pad" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {isOwner && pendingN > 0 && (
+    <div className={embedded ? '' : 'inh-scroll'} style={{ position: 'relative' }}>
+      <div className={embedded ? '' : 'inh-pad'} style={{ display: 'flex', flexDirection: 'column', gap: embedded ? 10 : 16 }}>
+        {embedded && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="inh-section">Staff commission</div>
+            <button className="inh-link" style={{ fontSize: 12.5 }} onClick={() => setForm({ c: null })}>+ Add staff commission</button>
+          </div>
+        )}
+        {!embedded && isOwner && pendingN > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--inh-lime-soft)', border: '1px solid var(--inh-lime)', borderRadius: 12, padding: '12px 14px' }}>
             <Icon name="bell" size={18} color="var(--inh-charcoal)" />
             <div style={{ flex: 1, fontSize: 13.5, fontWeight: 700, color: 'var(--inh-charcoal)' }}>{pendingN} commission{pendingN === 1 ? '' : 's'} waiting for your decision</div>
           </div>
         )}
 
+        {!embedded && (<>
         <div className="inh-hero">
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 14 }}>
             <Icon name="wallet" size={15} color="var(--inh-lime)" />
@@ -375,8 +387,13 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
         <div className="inh-chiprow" style={{ padding: 0 }}>
           {Object.keys(chipMatch).map(c => <button key={c} className={'inh-chip' + (filter === c ? ' active' : '')} onClick={() => setFilter(c)}>{c}</button>)}
         </div>
+        </>)}
 
-        {visible.length === 0 && (
+        {embedded && visible.length === 0 && (
+          <div className="inh-card" style={{ padding: 16 }}><div className="inh-row__sub">No staff commission for this project yet.</div></div>
+        )}
+
+        {!embedded && visible.length === 0 && (
           <div style={{ padding: '20px 14px', textAlign: 'center', background: 'var(--surface-2)', borderRadius: 12, color: 'var(--fg-2)' }}>
             <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 3 }}>
               {filter === 'All' ? 'No commission recorded yet.' : `No ${filter.toLowerCase()} commission.`}
@@ -387,7 +404,7 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
 
         {groups.map(g => (
         <div key={g.key} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', background: 'var(--surface-2)', borderRadius: 12, border: '1px solid var(--border)' }}>
+          <div style={{ display: embedded ? 'none' : 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', background: 'var(--surface-2)', borderRadius: 12, border: '1px solid var(--border)' }}>
             <div style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--inh-lime-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
               <Icon name={g.key === 'none' ? 'wallet' : 'briefcase'} size={17} color="var(--inh-charcoal)" />
             </div>
@@ -472,7 +489,7 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
       </div>
 
       {form && (
-        <CommissionForm c={form.c} projects={projects} staff={staff} isOwner={isOwner} onClose={() => setForm(null)} onSave={save} />
+        <CommissionForm c={form.c} projects={projects} staff={staff} isOwner={isOwner} defaultProjectId={projectId} onClose={() => setForm(null)} onSave={save} />
       )}
 
       {decide && (
@@ -520,7 +537,7 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
       )}
 
       {toast && (
-        <div style={{ position: 'absolute', left: 16, right: 16, bottom: 18, zIndex: 90,
+        <div style={{ position: 'fixed', left: 16, right: 16, bottom: 18, zIndex: 300, maxWidth: 520, margin: '0 auto',
           background: 'var(--inh-charcoal)', color: 'var(--on-dark)', borderRadius: 14, padding: '13px 16px',
           display: 'flex', alignItems: 'center', gap: 10, boxShadow: 'var(--shadow-lg)', animation: 'sheetUp .24s ease' }}>
           <Icon name="check-circle" size={20} color="var(--inh-lime)" />
@@ -531,12 +548,12 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
   );
 }
 
-function CommissionForm({ c, projects = [], staff = [], isOwner = false, onClose, onSave }) {
+function CommissionForm({ c, projects = [], staff = [], isOwner = false, defaultProjectId = null, onClose, onSave }) {
   const [f, setF] = useState({
     staff_id: c?.staff_id || '',
     title: c?.title || '',
     amount: c?.amount != null ? String(c.amount) : '',
-    project_id: c?.project_id || '',
+    project_id: c?.project_id || (c ? '' : (defaultProjectId || '')),
     note: c?.note || '',
     // 'rm' = type the ringgit amount; 'pct' = percent × base amount.
     mode: c?.percent ? 'pct' : 'rm',
@@ -971,7 +988,7 @@ function PaymentForm({ pay, onClose, onSave, onApprove, isOwner = false, canSetS
 }
 
 /* =================== FEES — project payment detail =================== */
-export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.payments, audit = INH_DATA.audit, onSetStatus, onAdd, onEdit, onDelete, onApprove, isOwner = false, canSetStatus = true }) {
+export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.payments, audit = INH_DATA.audit, onSetStatus, onAdd, onEdit, onDelete, onApprove, isOwner = false, canSetStatus = true, commissions = [], commissionSection = null }) {
   const [confirm, setConfirm] = useState(null); // {pay, action}
   const [payments, setPayments] = useState(paymentsProp);
   const [toast, setToast] = useState(null);
@@ -980,6 +997,13 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
   const [del, setDel] = useState(null);         // payment pending delete confirm
 
   useEffect(() => { setPayments(paymentsProp); }, [paymentsProp]);
+  // Contractor totals from the payments on this screen (same rule as the
+  // Fees list: a payment counts as released when its status is released).
+  const fx = (() => {
+    const committed = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const released = payments.filter(p => p.status === 'released').reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    return { committed, released, releasedPct: committed ? Math.round((released / committed) * 100) : 0 };
+  })();
 
   const act = async () => {
     const { pay, action, itemIndex } = confirm;
@@ -1015,10 +1039,35 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
           <div className="inh-eyebrow" style={{ color: 'var(--on-dark-2)' }}>{project.code}</div>
           <div style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: 19, color: 'var(--on-dark)', margin: '3px 0 14px' }}>{project.name}</div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <div><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Committed</div><div className="inh-figure" style={{ color: 'var(--on-dark)', fontSize: 17 }}>{rmk(project.committed)}</div></div>
-            <div style={{ textAlign: 'center' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Released</div><div className="inh-figure" style={{ color: 'var(--inh-lime)', fontSize: 17 }}>{project.releasedPct}%</div></div>
-            <div style={{ textAlign: 'right' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Pending</div><div className="inh-figure" style={{ color: 'var(--on-dark)', fontSize: 17 }}>{rmk(project.pending)}</div></div>
+            <div><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Committed</div><div className="inh-figure" style={{ color: 'var(--on-dark)', fontSize: 17 }}>{rmk(fx.committed)}</div></div>
+            <div style={{ textAlign: 'center' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Released</div><div className="inh-figure" style={{ color: 'var(--inh-lime)', fontSize: 17 }}>{fx.releasedPct}%</div></div>
+            <div style={{ textAlign: 'right' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Pending</div><div className="inh-figure" style={{ color: 'var(--on-dark)', fontSize: 17 }}>{rmk(fx.committed - fx.released)}</div></div>
           </div>
+          {isOwner && (() => {
+            // Live figures from this screen's data so they update as soon as
+            // a payment or commission is added / released here.
+            const { committed, released } = fx;
+            const proj = commissions.filter(c => c.project_id === project.id && c.status !== 'not_released');
+            const comm = proj.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+            const commRel = proj.filter(c => c.status === 'released').reduce((s, c) => s + (Number(c.amount) || 0), 0);
+            const value = Number(project.quotation) || 0;
+            const profit = value - committed - comm;
+            const tile = (label, val, sub, hi) => (
+              <div style={{ flex: '1 1 130px', background: hi ? 'rgba(214,224,60,0.14)' : 'rgba(255,255,255,0.06)', border: hi ? '1px solid rgba(214,224,60,0.35)' : 'none', borderRadius: 12, padding: '10px 12px' }}>
+                <div style={{ fontSize: 11, color: 'var(--on-dark-2)', fontWeight: 600 }}>{label}</div>
+                <div className="inh-figure" style={{ fontSize: 16, color: hi ? (profit < 0 ? '#ff8a7a' : 'var(--inh-lime)') : 'var(--on-dark)', marginTop: 2 }}>{val}</div>
+                {sub && <div style={{ fontSize: 10.5, color: 'var(--on-dark-2)', marginTop: 1 }}>{sub}</div>}
+              </div>
+            );
+            return (
+              <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+                {tile('Project value', value > 0 ? rm(value) : '—', value > 0 ? 'Quotation' : 'Add quotation in Client Status')}
+                {tile('Contractor fees', rm(committed), `${rm(released)} released`)}
+                {tile('Staff commission', rm(comm), `${rm(commRel)} released`)}
+                {tile('Est. profit', value > 0 ? rm(profit) : '—', value > 0 ? `${((profit / value) * 100).toFixed(1)}% margin` : 'Needs quotation', true)}
+              </div>
+            );
+          })()}
         </div>
 
         <div>
@@ -1100,6 +1149,8 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
           </div>
         </div>
 
+        {commissionSection}
+
         {/* Audit trail removed from this view — the server still writes every
             release / edit to audit_log for compliance, but it doesn't need to
             take up space on the day-to-day Fees screen. */}
@@ -1135,7 +1186,7 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
       )}
 
       {toast && (
-        <div style={{ position: 'absolute', left: 16, right: 16, bottom: 18, zIndex: 90,
+        <div style={{ position: 'fixed', left: 16, right: 16, bottom: 18, zIndex: 300, maxWidth: 520, margin: '0 auto',
           background: 'var(--inh-charcoal)', color: 'var(--on-dark)', borderRadius: 14, padding: '13px 16px',
           display: 'flex', alignItems: 'center', gap: 10, boxShadow: 'var(--shadow-lg)', animation: 'sheetUp .24s ease' }}>
           <Icon name="check-circle" size={20} color="var(--inh-lime)" />
