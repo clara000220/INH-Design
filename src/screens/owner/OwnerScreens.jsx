@@ -200,8 +200,11 @@ const DEMO_COMMISSIONS = [
 const COMMISSION_LABEL = { pending: 'Pending', released: 'Released', not_released: 'Not released' };
 
 export function CommissionsScreen({ commissions: listProp, isOwner = false, projects = [], staff = [], meId, onAdd, onUpdate, onSetStatus, onDelete }) {
-  const [list, setList] = useState(listProp || DEMO_COMMISSIONS);
+  const [rawList, setList] = useState(listProp || DEMO_COMMISSIONS);
   useEffect(() => { if (listProp) setList(listProp); }, [listProp]);
+  // Staff only ever see their own commission. The database already enforces
+  // this (RLS); filtering here too is a second safety net.
+  const list = (!isOwner && meId) ? rawList.filter(c => c.staff_id === meId) : rawList;
   const [filter, setFilter] = useState('All');
   const [form, setForm] = useState(null);       // null | { c } (c null = add)
   const [decide, setDecide] = useState(null);   // { c, status }
@@ -219,6 +222,18 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
     'Not released': c => c.status === 'not_released',
   };
   const visible = list.filter(chipMatch[filter]);
+  // Group by project: most recently active project first, "No project" last.
+  const groups = Object.values(visible.reduce((acc, c) => {
+    const key = c.project_id || (c.project_name ? 'name:' + c.project_name : 'none');
+    const g = acc[key] || (acc[key] = { key, name: c.project_name || 'No project linked', code: c.project_code || '', items: [], total: 0, released: 0, pending: 0, latest: '' });
+    g.items.push(c);
+    const a = Number(c.amount) || 0;
+    g.total += a;
+    if (c.status === 'released') g.released += a;
+    if (c.status === 'pending') g.pending += a;
+    if (String(c.created_at || '') > g.latest) g.latest = String(c.created_at || '');
+    return acc;
+  }, {})).sort((a, b) => (a.key === 'none') - (b.key === 'none') || b.latest.localeCompare(a.latest));
   const pendingN = list.filter(c => c.status === 'pending').length;
 
   const replace = (row) => setList(ls => ls.map(c => (c.id === row.id ? { ...c, ...row } : c)));
@@ -309,8 +324,27 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
           </div>
         )}
 
+        {groups.map(g => (
+        <div key={g.key} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', background: 'var(--surface-2)', borderRadius: 12, border: '1px solid var(--border)' }}>
+            <div style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--inh-lime-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Icon name={g.key === 'none' ? 'wallet' : 'briefcase'} size={17} color="var(--inh-charcoal)" />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--fg-1)' }}>{g.name}</div>
+              <div className="meta">{g.code ? g.code + ' · ' : ''}{g.items.length} claim{g.items.length === 1 ? '' : 's'}</div>
+            </div>
+            <div style={{ textAlign: 'right', flexShrink: 0 }}>
+              <div className="inh-figure" style={{ fontSize: 16 }}>{rm(g.total)}</div>
+              <div className="meta" style={{ fontSize: 11 }}>
+                {g.released > 0 && <span style={{ color: 'var(--success)' }}>{rm(g.released)} released</span>}
+                {g.released > 0 && g.pending > 0 && ' · '}
+                {g.pending > 0 && <span style={{ color: 'var(--warning)' }}>{rm(g.pending)} pending</span>}
+              </div>
+            </div>
+          </div>
         <div className="inh-cardgrid">
-          {visible.map(c => {
+          {g.items.map(c => {
             // Owner can edit/delete any claim; staff only their own pending ones.
             const mine = isOwner || c.status === 'pending';
             return (
@@ -325,9 +359,7 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
                       </div>
                     )}
                     <div style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: 16 }}>{c.title}</div>
-                    <div className="inh-row__sub">
-                      {c.project_name ? `${c.project_code ? c.project_code + ' · ' : ''}${c.project_name}` : 'No project linked'} · {c.date}
-                    </div>
+                    <div className="inh-row__sub">{c.date}</div>
                   </div>
                   <Pill status={c.status}>{COMMISSION_LABEL[c.status]}</Pill>
                 </div>
@@ -374,6 +406,8 @@ export function CommissionsScreen({ commissions: listProp, isOwner = false, proj
             );
           })}
         </div>
+        </div>
+        ))}
       </div>
 
       {form && (
