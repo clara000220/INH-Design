@@ -598,7 +598,7 @@ export async function listProjectFees() {
   return (projects || []).map(p => {
     const b = byProject[p.id] || { committed: 0, released: 0, pending: 0, pendingN: 0, releasedN: 0, overdueN: 0, holdN: 0 };
     return {
-      id: p.id, name: p.name, code: p.code, status: p.status,
+      id: p.id, name: p.name, code: p.code, status: p.status, address: p.address || '',
       committed: b.committed, released: b.released, pending: b.pending,
       pendingN: b.pendingN, releasedN: b.releasedN, overdueN: b.overdueN, holdN: b.holdN,
       releasedPct: b.committed ? Math.round((b.released / b.committed) * 100) : 0,

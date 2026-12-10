@@ -97,7 +97,16 @@ export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = 
     'Complete': (p) => isComplete(p),
   };
   const chips = Object.keys(chipMatch);
-  const visibleFees = fees.filter(chipMatch[filter] || (() => true));
+  const [q, setQ] = useState('');
+  // Search by project name, code or address — case-insensitive, and every
+  // word must match somewhere ("jalan 53" finds "No.53 Jalan Pulai...").
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matchesQ = (p) => {
+    if (!words.length) return true;
+    const hay = `${p.name || ''} ${p.code || ''} ${p.address || ''}`.toLowerCase();
+    return words.every(w => hay.includes(w));
+  };
+  const visibleFees = fees.filter(chipMatch[filter] || (() => true)).filter(matchesQ);
   const toggleComplete = async (p, next) => {
     if (!onSetFeesComplete || busyId) return;
     setBusyId(p.id);
@@ -167,14 +176,32 @@ export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = 
           </button>
         )}
 
-        <div className="inh-chiprow" style={{ padding: 0 }}>
-          {chips.map(c => <button key={c} className={'inh-chip' + (filter === c ? ' active' : '')} onClick={() => setFilter(c)}>{c}</button>)}
+        <div style={{ position: 'relative' }}>
+          <span style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', display: 'flex', pointerEvents: 'none' }}>
+            <Icon name="search" size={18} color="var(--fg-3)" />
+          </span>
+          <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search project name or code (e.g. Jalan Pulai, P-2026-033)"
+            aria-label="Search projects"
+            style={{ width: '100%', boxSizing: 'border-box', border: '1px solid var(--border-strong)', borderRadius: 12, padding: '12px 40px 12px 42px', fontSize: 14.5, fontFamily: 'inherit', color: 'var(--fg-1)', background: 'var(--surface)' }} />
+          {q && (
+            <button onClick={() => setQ('')} aria-label="Clear search"
+              style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', padding: 6 }}>
+              <Icon name="x" size={16} color="var(--fg-3)" />
+            </button>
+          )}
         </div>
 
-        {visibleFees.length === 0 && filter !== 'All' && (
+        <div className="inh-chiprow" style={{ padding: 0 }}>
+          {chips.map(c => <button key={c} className={'inh-chip' + (filter === c ? ' active' : '')} onClick={() => setFilter(c)}>{c}</button>)}
+          {words.length > 0 && <span className="meta" style={{ alignSelf: 'center', marginLeft: 4 }}>{visibleFees.length} found</span>}
+        </div>
+
+        {visibleFees.length === 0 && (filter !== 'All' || words.length > 0) && (
           <div style={{ padding: '20px 14px', textAlign: 'center', background: 'var(--surface-2)', borderRadius: 12, color: 'var(--fg-2)' }}>
-            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 3 }}>No {filter.toLowerCase()} projects.</div>
-            <div className="meta">Tap <b>All</b> to see every project.</div>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 3 }}>
+              {words.length > 0 ? <>No project matches “{q.trim()}”{filter !== 'All' ? ` in ${filter}` : ''}.</> : <>No {filter.toLowerCase()} projects.</>}
+            </div>
+            <div className="meta">{words.length > 0 ? 'Check the spelling, or clear the search.' : <>Tap <b>All</b> to see every project.</>}</div>
           </div>
         )}
 
