@@ -1082,14 +1082,21 @@ export default function App() {
     if (au) setAudit(au);
   };
 
+  // Only the most recently requested project may write `detail`. On refresh the
+  // app first falls back to projects[0] and then restores the saved page, so two
+  // loads race; without this guard the slower one could paint another project's
+  // payments/updates under the restored project's header.
+  const detailReqRef = useRef(null);
   const loadDetail = async (projectId) => {
     if (!IS_LIVE || !projectId) return;
+    detailReqRef.current = projectId;
     const r = await Promise.allSettled([
       api.listPhases(projectId), api.listSchedule(projectId), api.listUpdates(projectId),
       api.listDocuments(projectId), api.listPayments(projectId), api.listMembers(projectId),
       api.listStatusNotes(projectId),
     ]);
     const [phases, schedule, updates, documents, payments, members, notes] = r.map(x => (x.status === 'fulfilled' ? x.value : []));
+    if (detailReqRef.current !== projectId) return;   // a newer project was opened meanwhile
     setDetail({ projectId, phases, schedule, updates, documents, payments, members, notes });
   };
 
@@ -1850,7 +1857,7 @@ export default function App() {
           onAddNote={handleAddNote}
           onOpenTask={t => setTask(t)} />;
       if (top.type === 'feesDetail')
-        return <FeesDetailScreen project={top.project} payments={live(detail?.payments)} audit={IS_LIVE ? audit : undefined}
+        return <FeesDetailScreen project={top.project} payments={live(detail?.projectId === top.project?.id ? detail?.payments : undefined)} audit={IS_LIVE ? audit : undefined}
           onAdd={handleAddPayment}
           onSetStatus={role === 'owner' ? handleSetPayment : null}
           onEdit={CAN_EDIT(role) ? handleEditPayment : null}

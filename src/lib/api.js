@@ -4,6 +4,7 @@
 import { supabase } from './supabase.js';
 import { compressImage } from './image.js';
 import { DEFAULT_TEMPLATE } from './template.js';
+import { paymentReleased } from './money.js';
 
 /* ----------------------------- formatting ----------------------------- */
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -578,7 +579,7 @@ export async function getDocumentUrl(storagePath) {
 export async function listProjectFees() {
   const [{ data: projects, error: pe }, { data: payments, error: ye }] = await Promise.all([
     supabase.from('projects').select('*, marker:fees_marked_complete_by(full_name)').order('code'),
-    supabase.from('payments').select('project_id, amount, status'),
+    supabase.from('payments').select('project_id, amount, status, items'),
   ]);
   if (pe) throw pe;
   if (ye) throw ye;
@@ -587,16 +588,23 @@ export async function listProjectFees() {
     const b = byProject[p.project_id] || (byProject[p.project_id] = {
       committed: 0, released: 0, pending: 0, pendingN: 0, releasedN: 0, overdueN: 0, holdN: 0,
     });
-    const amt = Number(p.amount);
+    const amt = Number(p.amount) || 0;
+    // Stage-aware: released stages count as released even while the
+    // payment itself is still pending (see lib/money.js).
+    const rel = paymentReleased(p);
     b.committed += amt;
-    if (p.status === 'released') { b.released += amt; b.releasedN += 1; }
-    else { b.pending += amt; }
+    b.released += rel;
+    b.pending += amt - rel;
+    if (p.status === 'released') b.releasedN += 1;
     if (p.status === 'pending')  b.pendingN += 1;
     if (p.status === 'overdue')  b.overdueN += 1;
     if (p.status === 'hold')     b.holdN    += 1;
   });
   return (projects || []).map(p => {
     const b = byProject[p.id] || { committed: 0, released: 0, pending: 0, pendingN: 0, releasedN: 0, overdueN: 0, holdN: 0 };
+    // Round to the sen so float noise (e.g. 1e-12) never blocks "Complete".
+    const r2 = (n) => Math.round(n * 100) / 100;
+    b.committed = r2(b.committed); b.released = r2(b.released); b.pending = r2(b.pending);
     return {
       id: p.id, name: p.name, code: p.code, status: p.status, address: p.address || '',
       committed: b.committed, released: b.released, pending: b.pending,

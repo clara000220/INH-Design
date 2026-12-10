@@ -6,6 +6,7 @@ import { Field } from '../auth/Auth.jsx';
 import { INH_DATA, rm, rmk } from '../../data/data.js';
 import { CAN_EDIT, projectStatus } from '../core/CoreScreens.jsx';
 import { t } from '../../lib/i18n.js';
+import { paymentTotals } from '../../lib/money.js';
 
 /* =================== PROJECTS LIST (admin & owner home) =================== */
 export function ProjectsScreen({ role, projects = INH_DATA.projects, onOpenProject, onAddProject, onDeleteProject }) {
@@ -1027,8 +1028,9 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
   // Contractor totals from the payments on this screen (same rule as the
   // Fees list: a payment counts as released when its status is released).
   const fx = (() => {
-    const committed = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-    const released = payments.filter(p => p.status === 'released').reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    // Stage-aware totals (lib/money.js): released stages count as released
+    // even while the payment as a whole is still pending.
+    const { committed, released } = paymentTotals(payments);
     return { committed, released, releasedPct: committed ? Math.round((released / committed) * 100) : 0 };
   })();
 
@@ -1068,7 +1070,7 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <div><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Committed</div><div className="inh-figure" style={{ color: 'var(--on-dark)', fontSize: 17 }}>{rmk(fx.committed)}</div></div>
             <div style={{ textAlign: 'center' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Released</div><div className="inh-figure" style={{ color: 'var(--inh-lime)', fontSize: 17 }}>{fx.releasedPct}%</div></div>
-            <div style={{ textAlign: 'right' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Pending</div><div className="inh-figure" style={{ color: 'var(--on-dark)', fontSize: 17 }}>{rmk(fx.committed - fx.released)}</div></div>
+            <div style={{ textAlign: 'right' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Pending</div><div className="inh-figure" style={{ color: 'var(--on-dark)', fontSize: 17 }}>{rmk(Math.round((fx.committed - fx.released) * 100) / 100)}</div></div>
           </div>
           {isOwner && (() => {
             // Live figures from this screen's data so they update as soon as
