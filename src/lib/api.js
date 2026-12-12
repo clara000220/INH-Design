@@ -320,6 +320,15 @@ export async function listCommissions() {
   if (error) throw error;
   return (data || []).map(mapCommission);
 }
+// Per-project commission totals the caller may see (aggregates only — see
+// migration 0032). Returns { [project_id]: { total, released } }.
+export async function listCommissionTotals() {
+  const { data, error } = await supabase.rpc('project_commission_totals');
+  if (error) throw error;
+  const map = {};
+  (data || []).forEach(r => { map[r.project_id] = { total: Number(r.total) || 0, released: Number(r.released) || 0 }; });
+  return map;
+}
 export async function addCommission({ title, amount, note, project_id, staff_id, percent, base_amount }) {
   // staff_id is only honoured for the owner (adding on behalf of a staff
   // member); for everyone else the DB trigger forces it to auth.uid().

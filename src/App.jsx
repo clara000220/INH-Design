@@ -7,11 +7,12 @@ import { supabase, IS_LIVE, normalizeLogin } from './lib/supabase.js';
 import { DEFAULT_TEMPLATE } from './lib/template.js';
 import { saveSession, loadSession, clearSession } from './lib/session.js';
 import * as api from './lib/api.js';
+import { commissionTotalsFrom } from './lib/money.js';
 import { Login, Register, ForgotFlow, Field } from './screens/auth/Auth.jsx';
 import { getLang, setLang, LANGUAGES, t } from './lib/i18n.js';
 import { OverviewScreen, UpdatesScreen, DocumentsScreen, CAN_EDIT } from './screens/core/CoreScreens.jsx';
 import {
-  ProjectsScreen, FeesScreen, FeesDetailScreen, CommissionsScreen, UsersScreen, TeamScreen, MoreScreen, PlanScreen,
+  ProjectsScreen, FeesScreen, FeesDetailScreen, CommissionsScreen, ProfitScreen, UsersScreen, TeamScreen, MoreScreen, PlanScreen,
   BackupScreen, backupIsDue,
 } from './screens/owner/OwnerScreens.jsx';
 
@@ -903,6 +904,7 @@ export default function App() {
   const [homeowners, setHomeowners] = useState([]);
   const [fees, setFees] = useState(IS_LIVE ? [] : INH_DATA.projects);
   const [commissions, setCommissions] = useState([]);
+  const [commTotalsRpc, setCommTotalsRpc] = useState({});   // admin: per-project commission totals (aggregates from the server)
   const [audit, setAudit] = useState(IS_LIVE ? [] : INH_DATA.audit);
   const [detail, setDetail] = useState(null);   // { projectId, phases, schedule, updates, documents, payments, members }
   const [demoNotes, setDemoNotes] = useState({}); // demo-mode notes by projectId (in memory)
@@ -1067,10 +1069,11 @@ export default function App() {
       api.listProjects(), api.getMyProfile(), api.listUsers(),
       api.listHomeowners(), api.listProjectFees(), api.listAudit(), api.listCredentials(),
       api.getStorageUsage(), api.getProjectTemplate(), api.pendingPaymentCount(),
-      api.listCommissions(),
+      api.listCommissions(), api.listCommissionTotals(),
     ]);
-    const [p, pr, us, ho, fe, au, cr, sb, tpl, pc, cm] = r.map(x => (x.status === 'fulfilled' ? x.value : null));
+    const [p, pr, us, ho, fe, au, cr, sb, tpl, pc, cm, ct] = r.map(x => (x.status === 'fulfilled' ? x.value : null));
     if (cm) setCommissions(cm);
+    if (ct) setCommTotalsRpc(ct);
     if (p) setProjects(p);
     if (pr) setProfile(pr);
     if (us) setUsers(cr ? us.map(u => ({ ...u, ...(cr[u.id] || {}) })) : us);
@@ -1783,13 +1786,25 @@ export default function App() {
   };
   // Refresh when the Fees tab or the commission screen opens so the boss
   // sees claims staff added from their own phones since the app loaded.
-  const onCommissionView = auth === 'in' && (top?.type === 'commissions' || top?.type === 'feesDetail' || (tab === 'fees' && !top));
+  const onCommissionView = auth === 'in' && (top?.type === 'commissions' || top?.type === 'feesDetail' || top?.type === 'profit' || (tab === 'fees' && !top));
   useEffect(() => {
     if (!IS_LIVE || !onCommissionView) return;
     let active = true;
     api.listCommissions().then(cs => { if (active) setCommissions(cs); }).catch(() => {});
+    api.listCommissionTotals().then(ct => { if (active) setCommTotalsRpc(ct); }).catch(() => {});
+    if (top?.type === 'profit') api.listProjectFees().then(fe => { if (active) setFees(fe); }).catch(() => {});
     return () => { active = false; };
-  }, [onCommissionView]);
+  }, [onCommissionView, top?.type]);
+  // Admins only hold their own claims, so after they add / edit / delete one
+  // re-read the project totals from the server.
+  useEffect(() => {
+    if (!IS_LIVE || auth !== 'in' || role === 'owner' || !CAN_EDIT(role)) return;
+    api.listCommissionTotals().then(setCommTotalsRpc).catch(() => {});
+  }, [commissions]);
+  // Per-project commission totals for the profit view. Owner: from the full
+  // list (updates instantly). Admin: server aggregates.
+  const commTotals = role === 'owner' || !IS_LIVE ? commissionTotalsFrom(IS_LIVE ? commissions : []) : commTotalsRpc;
+  const openProfit = CAN_EDIT(role) ? () => push({ type: 'profit' }) : null;
 
   // ---- header config ----
   const header = () => {
@@ -1798,6 +1813,7 @@ export default function App() {
       // one, so guard top.project — the 'users' entry is pushed without one.
       const h = {
         overview:   { eyebrow: top.project?.code, title: 'Overview', back: pop },
+        profit:     { eyebrow: role === 'owner' ? 'Owner · All staff' : 'Your projects', title: 'Commission & profit', back: pop },
         feesDetail: { eyebrow: 'Fees Release · Owner', title: top.project?.name, back: pop },
         users:      { eyebrow: 'Owner tools', title: 'Users', back: pop },
         plan:       { eyebrow: 'Owner tools', title: 'Plan & storage', back: pop },
@@ -1856,6 +1872,11 @@ export default function App() {
           notes={IS_LIVE ? (detail?.notes || []) : (demoNotes[activeProjectId] || [])}
           onAddNote={handleAddNote}
           onOpenTask={t => setTask(t)} />;
+      if (top.type === 'profit')
+        return <ProfitScreen fees={IS_LIVE ? fees : undefined} commTotals={commTotals} isOwner={role === 'owner'} meId={profile?.id}
+          commissions={IS_LIVE ? commissions : []}
+          onOpenProject={p => push({ type: 'feesDetail', project: p })}
+          onOpenCommission={() => push({ type: 'commissions' })} />;
       if (top.type === 'feesDetail')
         return <FeesDetailScreen project={top.project} payments={live(detail?.projectId === top.project?.id ? detail?.payments : undefined)} audit={IS_LIVE ? audit : undefined}
           onAdd={handleAddPayment}
@@ -1866,6 +1887,9 @@ export default function App() {
           isOwner={role === 'owner'}
           canSetStatus={role === 'owner'}
           commissions={IS_LIVE ? commissions : []}
+          showProfit={CAN_EDIT(role)}
+          commTotal={IS_LIVE && role !== 'owner' ? (commTotalsRpc[top.project?.id] || { total: 0, released: 0 }) : null}
+          meId={profile?.id}
           commissionSection={CAN_EDIT(role)
             ? <CommissionsScreen projectId={top.project?.id} {...commissionProps} />
             : null} />;
@@ -1936,7 +1960,8 @@ export default function App() {
       return <ProjectsScreen role={role} projects={IS_LIVE ? projects : undefined}
         onOpenProject={p => push({ type: 'overview', project: p })}
         onAddProject={CAN_EDIT(role) ? () => setSheet('addProject') : null}
-        onDeleteProject={role === 'owner' ? handleDeleteProject : null} />;
+        onDeleteProject={role === 'owner' ? handleDeleteProject : null}
+        onOpenProfit={openProfit} />;
     }
     if (tab === 'updates')   return <UpdatesScreen role={role} updates={live(detail?.updates)} onPhoto={p => setPhoto(p)} />;
     if (tab === 'documents') return <DocumentsScreen role={role} documents={live(detail?.documents)}
@@ -1944,7 +1969,8 @@ export default function App() {
     if (tab === 'fees')      return <FeesScreen fees={IS_LIVE ? fees : undefined} onOpenProject={p => push({ type: 'feesDetail', project: p })} isOwner={role === 'owner'} pendingCount={pendingFees} onSetFeesComplete={role === 'owner' && IS_LIVE ? handleSetFeesComplete : null}
       onOpenCommission={CAN_EDIT(role) ? () => push({ type: 'commissions' }) : null}
       commissionPending={role === 'owner' ? commissionPending : 0}
-      commissions={role === 'owner' ? commissions : []} />;
+      commissions={role === 'owner' ? commissions : []}
+      showProfit={CAN_EDIT(role)} commTotals={commTotals} onOpenProfit={openProfit} />;
     if (tab === 'more')      return <MoreScreen role={role} profile={me}
       onUsers={() => push({ type: 'users' })} onTeam={() => push({ type: 'team', project: currentProject })}
       onAddAccount={IS_LIVE ? () => setSheet('invite') : null}

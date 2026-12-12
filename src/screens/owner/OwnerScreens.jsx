@@ -6,22 +6,74 @@ import { Field } from '../auth/Auth.jsx';
 import { INH_DATA, rm, rmk } from '../../data/data.js';
 import { CAN_EDIT, projectStatus } from '../core/CoreScreens.jsx';
 import { t } from '../../lib/i18n.js';
-import { paymentTotals } from '../../lib/money.js';
+import { paymentTotals, commissionTotalsFrom, profitOf as calcProfit, searchWords, matchesProject } from '../../lib/money.js';
+
+/* Search box used on Projects, Fees and Commission & profit. */
+export function SearchBox({ value, onChange, placeholder = 'Search project name, code or address' }) {
+  return (
+    <div style={{ position: 'relative' }}>
+      <span style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', display: 'flex', pointerEvents: 'none' }}>
+        <Icon name="search" size={18} color="var(--fg-3)" />
+      </span>
+      <input type="search" value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
+        aria-label="Search projects"
+        style={{ width: '100%', boxSizing: 'border-box', border: '1px solid var(--border-strong)', borderRadius: 12, padding: '12px 40px 12px 42px', fontSize: 14.5, fontFamily: 'inherit', color: 'var(--fg-1)', background: 'var(--surface)' }} />
+      {value && (
+        <button onClick={() => onChange('')} aria-label="Clear search"
+          style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', padding: 6 }}>
+          <Icon name="x" size={16} color="var(--fg-3)" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* Big tappable row-button (Staff commission, Commission & profit). */
+function NavCard({ icon, title, sub, badge, onClick }) {
+  return (
+    <button onClick={onClick}
+      style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left', cursor: 'pointer',
+        border: '1px solid var(--border-strong)', background: 'var(--surface)', borderRadius: 14, padding: '14px 16px', fontFamily: 'inherit' }}>
+      <div style={{ width: 40, height: 40, borderRadius: 12, background: 'var(--inh-lime-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Icon name={icon} size={20} color="var(--inh-charcoal)" />
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--fg-1)' }}>{title}</div>
+        <div className="meta">{sub}</div>
+      </div>
+      {badge > 0 && (
+        <span style={{ background: 'var(--inh-lime)', color: 'var(--inh-charcoal)', fontWeight: 800, fontSize: 12, borderRadius: 999, padding: '3px 9px' }}>{badge}</span>
+      )}
+      <Icon name="chevron-right" size={16} color="var(--fg-3)" />
+    </button>
+  );
+}
 
 /* =================== PROJECTS LIST (admin & owner home) =================== */
-export function ProjectsScreen({ role, projects = INH_DATA.projects, onOpenProject, onAddProject, onDeleteProject }) {
-  const list = projects;
+export function ProjectsScreen({ role, projects = INH_DATA.projects, onOpenProject, onAddProject, onDeleteProject, onOpenProfit }) {
+  const [q, setQ] = useState('');
+  const words = searchWords(q);
+  const list = projects.filter(p => matchesProject(p, words));
   return (
     <div className="inh-scroll">
       <div className="inh-pad">
         {onAddProject && (
           <Btn variant="charcoal" icon="plus" onClick={onAddProject} style={{ marginBottom: 16 }}>Add project</Btn>
         )}
-        {role === 'admin' && (
+        {onOpenProfit && (
+          <div style={{ marginBottom: 12 }}>
+            <NavCard icon="wallet" title="Commission & profit" onClick={onOpenProfit}
+              sub={role === 'owner' ? 'Profit per project and every staff commission' : 'Profit on your projects and your own commission'} />
+          </div>
+        )}
+        <div style={{ marginBottom: 12 }}><SearchBox value={q} onChange={setQ} /></div>
+        {words.length > 0 ? (
+          <p className="body-2" style={{ marginBottom: 12 }}>{list.length} of {projects.length} projects match “{q.trim()}”.</p>
+        ) : role === 'admin' && (
           <p className="body-2" style={{ marginBottom: 12 }}>Showing the {list.length} projects assigned to you.</p>
         )}
         {list.length === 0 && (
-          <p className="body-2" style={{ marginTop: 8 }}>No projects yet.</p>
+          <p className="body-2" style={{ marginTop: 8 }}>{words.length ? 'No project matches. Check the spelling, or clear the search.' : 'No projects yet.'}</p>
         )}
         <div className="inh-cardgrid">
         {list.map(p => (
@@ -58,24 +110,13 @@ export function ProjectsScreen({ role, projects = INH_DATA.projects, onOpenProje
 }
 
 /* =================== FEES — overview (OWNER ONLY) =================== */
-export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = true, pendingCount = 0, onSetFeesComplete, onOpenCommission, commissionPending = 0, commissions = [] }) {
+export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = true, pendingCount = 0, onSetFeesComplete, onOpenCommission, commissionPending = 0, commissions = [], showProfit = isOwner, commTotals = null, onOpenProfit }) {
   const [filter, setFilter] = useState('All');
   const [busyId, setBusyId] = useState(null);
-  // Staff commission per project (owner profit view). "Not released"
-  // claims are not a cost, so only pending + released count.
-  const commByProject = {};
-  commissions.forEach(c => {
-    if (!c.project_id || c.status === 'not_released') return;
-    const b = commByProject[c.project_id] || (commByProject[c.project_id] = { total: 0, released: 0 });
-    b.total += Number(c.amount) || 0;
-    if (c.status === 'released') b.released += Number(c.amount) || 0;
-  });
-  const profitOf = (p) => {
-    const value = Number(p.quotation) || 0;
-    const comm = commByProject[p.id]?.total || 0;
-    const profit = value - (p.committed || 0) - comm;
-    return { value, comm, commReleased: commByProject[p.id]?.released || 0, profit, margin: value > 0 ? (profit / value) * 100 : null };
-  };
+  // Staff commission per project for the profit view. Owner: computed from
+  // the full list; admin: aggregate totals from the server (commTotals).
+  const commByProject = commTotals || commissionTotalsFrom(commissions);
+  const profitOf = (p) => calcProfit(p, commByProject);
   const totals = fees.reduce((a, p) => {
     const pr = profitOf(p);
     return {
@@ -101,13 +142,8 @@ export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = 
   const [q, setQ] = useState('');
   // Search by project name, code or address — case-insensitive, and every
   // word must match somewhere ("jalan 53" finds "No.53 Jalan Pulai...").
-  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const matchesQ = (p) => {
-    if (!words.length) return true;
-    const hay = `${p.name || ''} ${p.code || ''} ${p.address || ''}`.toLowerCase();
-    return words.every(w => hay.includes(w));
-  };
-  const visibleFees = fees.filter(chipMatch[filter] || (() => true)).filter(matchesQ);
+  const words = searchWords(q);
+  const visibleFees = fees.filter(chipMatch[filter] || (() => true)).filter(p => matchesProject(p, words));
   const toggleComplete = async (p, next) => {
     if (!onSetFeesComplete || busyId) return;
     setBusyId(p.id);
@@ -141,7 +177,7 @@ export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = 
               <div className="inh-figure" style={{ fontSize: 16, color: 'var(--inh-lime)', marginTop: 2 }}>{rm(totals.pending)}</div>
             </div>
           </div>
-          {isOwner && (
+          {showProfit && (
             <div style={{ display: 'flex', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
               <div style={{ flex: '1 1 140px', background: 'rgba(255,255,255,0.06)', borderRadius: 12, padding: '11px 13px' }}>
                 <div style={{ fontSize: 11, color: 'var(--on-dark-2)', fontWeight: 600 }}>Project value (quotation)</div>
@@ -160,37 +196,15 @@ export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = 
         </div>
 
         {onOpenCommission && (
-          <button onClick={onOpenCommission}
-            style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left', cursor: 'pointer',
-              border: '1px solid var(--border-strong)', background: 'var(--surface)', borderRadius: 14, padding: '14px 16px', fontFamily: 'inherit' }}>
-            <div style={{ width: 40, height: 40, borderRadius: 12, background: 'var(--inh-lime-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Icon name="wallet" size={20} color="var(--inh-charcoal)" />
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--fg-1)' }}>Staff commission</div>
-              <div className="meta">{isOwner ? 'Review staff commission — Release or Not release' : 'Write down your commission for the boss to approve'}</div>
-            </div>
-            {commissionPending > 0 && (
-              <span style={{ background: 'var(--inh-lime)', color: 'var(--inh-charcoal)', fontWeight: 800, fontSize: 12, borderRadius: 999, padding: '3px 9px' }}>{commissionPending}</span>
-            )}
-            <Icon name="chevron-right" size={16} color="var(--fg-3)" />
-          </button>
+          <NavCard icon="wallet" title="Staff commission" onClick={onOpenCommission} badge={commissionPending}
+            sub={isOwner ? 'Review staff commission — Release or Not release' : 'Write down your commission for the boss to approve'} />
+        )}
+        {onOpenProfit && (
+          <NavCard icon="banknote" title="Commission & profit" onClick={onOpenProfit}
+            sub={isOwner ? 'Profit per project and every staff commission' : 'Profit on your projects and your own commission'} />
         )}
 
-        <div style={{ position: 'relative' }}>
-          <span style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', display: 'flex', pointerEvents: 'none' }}>
-            <Icon name="search" size={18} color="var(--fg-3)" />
-          </span>
-          <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search project name or code (e.g. Jalan Pulai, P-2026-033)"
-            aria-label="Search projects"
-            style={{ width: '100%', boxSizing: 'border-box', border: '1px solid var(--border-strong)', borderRadius: 12, padding: '12px 40px 12px 42px', fontSize: 14.5, fontFamily: 'inherit', color: 'var(--fg-1)', background: 'var(--surface)' }} />
-          {q && (
-            <button onClick={() => setQ('')} aria-label="Clear search"
-              style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', padding: 6 }}>
-              <Icon name="x" size={16} color="var(--fg-3)" />
-            </button>
-          )}
-        </div>
+        <SearchBox value={q} onChange={setQ} placeholder="Search project name or code (e.g. Jalan Pulai, P-2026-033)" />
 
         <div className="inh-chiprow" style={{ padding: 0 }}>
           {chips.map(c => <button key={c} className={'inh-chip' + (filter === c ? ' active' : '')} onClick={() => setFilter(c)}>{c}</button>)}
@@ -226,7 +240,7 @@ export function FeesScreen({ fees = INH_DATA.projects, onOpenProject, isOwner = 
                 <div style={{ textAlign: 'right' }}><div className="meta">Pending release</div><div className="inh-figure" style={{ fontSize: 16, color: complete ? 'var(--success)' : 'var(--warning)' }}>{rmk(p.pending)}</div></div>
               </div>
               <ProgressBar pct={p.releasedPct} green={complete} />
-              {isOwner && (() => {
+              {showProfit && (() => {
                 const pr = profitOf(p);
                 const row = (label, val, opts = {}) => (
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 13, ...(opts.style || {}) }}>
@@ -1016,7 +1030,7 @@ function PaymentForm({ pay, onClose, onSave, onApprove, isOwner = false, canSetS
 }
 
 /* =================== FEES — project payment detail =================== */
-export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.payments, audit = INH_DATA.audit, onSetStatus, onAdd, onEdit, onDelete, onApprove, isOwner = false, canSetStatus = true, commissions = [], commissionSection = null }) {
+export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.payments, audit = INH_DATA.audit, onSetStatus, onAdd, onEdit, onDelete, onApprove, isOwner = false, canSetStatus = true, commissions = [], commissionSection = null, showProfit = isOwner, commTotal = null, meId = null }) {
   const [confirm, setConfirm] = useState(null); // {pay, action}
   const [payments, setPayments] = useState(paymentsProp);
   const [toast, setToast] = useState(null);
@@ -1072,13 +1086,16 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
             <div style={{ textAlign: 'center' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Released</div><div className="inh-figure" style={{ color: 'var(--inh-lime)', fontSize: 17 }}>{fx.releasedPct}%</div></div>
             <div style={{ textAlign: 'right' }}><div className="meta" style={{ color: 'var(--on-dark-2)' }}>Pending</div><div className="inh-figure" style={{ color: 'var(--on-dark)', fontSize: 17 }}>{rmk(Math.round((fx.committed - fx.released) * 100) / 100)}</div></div>
           </div>
-          {isOwner && (() => {
+          {showProfit && (() => {
             // Live figures from this screen's data so they update as soon as
             // a payment or commission is added / released here.
             const { committed, released } = fx;
             const proj = commissions.filter(c => c.project_id === project.id && c.status !== 'not_released');
-            const comm = proj.reduce((s, c) => s + (Number(c.amount) || 0), 0);
-            const commRel = proj.filter(c => c.status === 'released').reduce((s, c) => s + (Number(c.amount) || 0), 0);
+            // Admins only receive their own claims, so the project total comes
+            // from the server aggregate (commTotal) when provided.
+            const comm = commTotal ? commTotal.total : proj.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+            const commRel = commTotal ? commTotal.released : proj.filter(c => c.status === 'released').reduce((s, c) => s + (Number(c.amount) || 0), 0);
+            const mine = commTotal ? proj.filter(c => !meId || c.staff_id === meId).reduce((s, c) => s + (Number(c.amount) || 0), 0) : null;
             const value = Number(project.quotation) || 0;
             const profit = value - committed - comm;
             const tile = (label, val, sub, hi) => (
@@ -1092,7 +1109,7 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
               <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
                 {tile('Project value', value > 0 ? rm(value) : '—', value > 0 ? 'Quotation' : 'Add quotation in Client Status')}
                 {tile('Contractor fees', rm(committed), `${rm(released)} released`)}
-                {tile('Staff commission', rm(comm), `${rm(commRel)} released`)}
+                {tile('Staff commission', rm(comm), mine != null ? `Yours: ${rm(mine)} · ${rm(commRel)} released` : `${rm(commRel)} released`)}
                 {tile('Est. profit', value > 0 ? rm(profit) : '—', value > 0 ? `${((profit / value) * 100).toFixed(1)}% margin` : 'Needs quotation', true)}
               </div>
             );
@@ -1969,6 +1986,164 @@ export function MoreScreen({ role, profile, onUsers, onTeam, onAddAccount, onPla
 
         <Group><Item icon="log-out" label={t('Sign out')} danger onClick={onSignOut} /></Group>
         <p className="meta" style={{ textAlign: 'center' }}>INH Project Management v2.1</p>
+      </div>
+    </div>
+  );
+}
+
+/* =================== COMMISSION & PROFIT (owner + admin) ===================
+   Owner: every project and every staff member's commission.
+   Admin: only the projects they can see (RLS) and only their own commission
+   claims; project commission totals come from the server as aggregates so the
+   profit is correct without exposing other staff members' claims. */
+export function ProfitScreen({ fees = INH_DATA.projects, commTotals = null, commissions = [], isOwner = false, meId = null, onOpenProject, onOpenCommission }) {
+  const [q, setQ] = useState('');
+  const [sort, setSort] = useState('Profit');
+  const commByProject = commTotals || commissionTotalsFrom(commissions);
+  const rows = fees.map(p => ({ p, ...calcProfit(p, commByProject) }));
+  const withQ = rows.filter(r => r.value > 0);
+  const tot = rows.reduce((a, r) => ({
+    value: a.value + r.value, fees: a.fees + (Number(r.p.committed) || 0), feesRel: a.feesRel + (Number(r.p.released) || 0),
+    comm: a.comm + r.comm, commRel: a.commRel + r.commReleased,
+    profit: a.profit + (r.value > 0 ? r.profit : 0), received: a.received + (Number(r.p.received) || 0),
+  }), { value: 0, fees: 0, feesRel: 0, comm: 0, commRel: 0, profit: 0, received: 0 });
+  const margin = tot.value > 0 ? (tot.profit / tot.value) * 100 : null;
+
+  // Commission summary: owner → per staff; admin → their own claims.
+  const mineOnly = isOwner ? commissions : commissions.filter(c => !meId || c.staff_id === meId);
+  const byStaff = {};
+  mineOnly.forEach(c => {
+    const k = c.staff_id || c.staff_name || '—';
+    const b = byStaff[k] || (byStaff[k] = { name: c.staff_name || 'Staff', total: 0, released: 0, pending: 0, pendingN: 0, notN: 0, projects: new Set() });
+    const amt = Number(c.amount) || 0;
+    if (c.status === 'not_released') { b.notN += 1; return; }
+    b.total += amt;
+    if (c.status === 'released') b.released += amt; else { b.pending += amt; b.pendingN += 1; }
+    if (c.project_id) b.projects.add(c.project_id);
+  });
+  const staffList = Object.values(byStaff).sort((a, b) => b.total - a.total);
+  const my = staffList[0] || { total: 0, released: 0, pending: 0, pendingN: 0, notN: 0, projects: new Set() };
+
+  const words = searchWords(q);
+  const sorters = {
+    'Profit': (a, b) => (b.value > 0) - (a.value > 0) || b.profit - a.profit,
+    'Margin': (a, b) => (b.margin ?? -Infinity) - (a.margin ?? -Infinity),
+    'Name': (a, b) => String(a.p.name).localeCompare(String(b.p.name)),
+  };
+  const visible = rows.filter(r => matchesProject(r.p, words)).sort(sorters[sort]);
+
+  const tile = (label, val, sub, hi, neg) => (
+    <div style={{ flex: '1 1 140px', background: hi ? 'rgba(214,224,60,0.14)' : 'rgba(255,255,255,0.06)', border: hi ? '1px solid rgba(214,224,60,0.35)' : 'none', borderRadius: 12, padding: '11px 13px' }}>
+      <div style={{ fontSize: 11, color: 'var(--on-dark-2)', fontWeight: 600 }}>{label}</div>
+      <div className="inh-figure" style={{ fontSize: 16, color: hi ? (neg ? '#ff8a7a' : 'var(--inh-lime)') : 'var(--on-dark)', marginTop: 2 }}>{val}</div>
+      {sub && <div style={{ fontSize: 10.5, color: 'var(--on-dark-2)', marginTop: 1 }}>{sub}</div>}
+    </div>
+  );
+  const line = (label, val, opts = {}) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 13, ...(opts.style || {}) }}>
+      <span style={{ color: 'var(--fg-2)' }}>{label}</span>
+      <span style={{ fontWeight: 700, color: opts.color || 'var(--fg-1)' }}>{val}</span>
+    </div>
+  );
+
+  return (
+    <div className="inh-scroll">
+      <div className="inh-pad" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="inh-hero">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 14 }}>
+            <Icon name="shield" size={15} color="var(--inh-lime)" />
+            <span className="inh-eyebrow" style={{ color: 'var(--on-dark-2)' }}>{isOwner ? 'Owner · All projects' : `Your projects · ${rows.length}`}</span>
+          </div>
+          <div className="inh-eyebrow" style={{ color: 'var(--on-dark-2)', marginBottom: 3 }}>Est. profit</div>
+          <div className="display" style={{ color: tot.profit < 0 ? '#ff8a7a' : 'var(--inh-lime)', fontSize: 38, marginBottom: 4 }}>{rm(tot.profit)}</div>
+          <div style={{ fontSize: 12, color: 'var(--on-dark-2)', marginBottom: 14 }}>
+            {margin != null ? `${margin.toFixed(1)}% margin · ` : ''}{withQ.length} of {rows.length} projects have a quotation{withQ.length < rows.length ? ' (others not counted)' : ''}
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {tile('Project value', rm(tot.value), 'Quotation total')}
+            {tile('Contractor fees', rm(tot.fees), `${rm(tot.feesRel)} released`)}
+            {tile('Staff commission', rm(tot.comm), `${rm(tot.commRel)} released`)}
+            {tile('Collected from client', rm(tot.received), null)}
+          </div>
+        </div>
+
+        {/* Commission summary */}
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="inh-section">{isOwner ? 'Staff commission by staff' : 'My commission'}</div>
+            {onOpenCommission && <button className="inh-link" style={{ fontSize: 12.5 }} onClick={onOpenCommission}>{isOwner ? 'Review all →' : 'Open my commission →'}</button>}
+          </div>
+          {isOwner ? (
+            <div className="inh-card" style={{ overflow: 'hidden' }}>
+              {staffList.length === 0 && <div style={{ padding: 16 }} className="inh-row__sub">No staff commission yet.</div>}
+              {staffList.map((b, i) => (
+                <div key={b.name + i} style={{ padding: '13px 16px', borderTop: i ? '1px solid var(--border)' : 'none', display: 'flex', alignItems: 'center', gap: 12, cursor: onOpenCommission ? 'pointer' : 'default' }} onClick={onOpenCommission || undefined}>
+                  <Avatar initials={String(b.name).split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?"} size={34} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 800, fontSize: 14.5 }}>{b.name}</div>
+                    <div className="meta">{b.projects.size} project{b.projects.size === 1 ? '' : 's'}{b.pendingN ? ` · ${b.pendingN} waiting for you` : ''}{b.notN ? ` · ${b.notN} not released` : ''}</div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div className="inh-figure" style={{ fontSize: 15 }}>{rm(b.total)}</div>
+                    <div className="meta">{rm(b.released)} released{b.pending ? ` · ${rm(b.pending)} pending` : ''}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="inh-card" style={{ padding: 16, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {[['Total', rm(my.total), 'var(--fg-1)'], ['Released', rm(my.released), 'var(--success)'], ['Waiting for boss', rm(my.pending), 'var(--warning)']].map(([l, v, c]) => (
+                <div key={l} style={{ flex: '1 1 120px', background: 'var(--surface-2)', borderRadius: 10, padding: '10px 12px' }}>
+                  <div className="meta">{l}</div>
+                  <div className="inh-figure" style={{ fontSize: 16, color: c }}>{v}</div>
+                </div>
+              ))}
+              {my.notN > 0 && <div className="meta" style={{ width: '100%' }}>{my.notN} claim{my.notN === 1 ? '' : 's'} not released by the boss.</div>}
+            </div>
+          )}
+        </div>
+
+        {/* Profit by project */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="inh-section" style={{ margin: 0 }}>Profit by project</div>
+          <SearchBox value={q} onChange={setQ} />
+          <div className="inh-chiprow" style={{ padding: 0 }}>
+            <span className="meta" style={{ alignSelf: 'center', marginRight: 2 }}>Sort:</span>
+            {Object.keys(sorters).map(c => <button key={c} className={'inh-chip' + (sort === c ? ' active' : '')} onClick={() => setSort(c)}>{c === 'Profit' ? 'Highest profit' : c === 'Margin' ? 'Best margin' : 'Name'}</button>)}
+            {words.length > 0 && <span className="meta" style={{ alignSelf: 'center', marginLeft: 4 }}>{visible.length} found</span>}
+          </div>
+          {visible.length === 0 && (
+            <div style={{ padding: '20px 14px', textAlign: 'center', background: 'var(--surface-2)', borderRadius: 12, color: 'var(--fg-2)' }}>
+              {words.length ? <>No project matches “{q.trim()}”.</> : 'No projects yet.'}
+            </div>
+          )}
+          <div className="inh-cardgrid">
+            {visible.map(({ p, value, comm, commReleased, profit, margin: m }) => {
+              const mine = !isOwner ? mineOnly.filter(c => c.project_id === p.id && c.status !== 'not_released').reduce((s, c) => s + (Number(c.amount) || 0), 0) : null;
+              return (
+                <div key={p.id} className="inh-card" style={{ padding: 16, cursor: onOpenProject ? 'pointer' : 'default' }} onClick={() => onOpenProject && onOpenProject(p)}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div>
+                      <div style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: 16 }}>{p.name}</div>
+                      <div className="inh-row__sub">{p.code}</div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div className="inh-figure" style={{ fontSize: 16, color: value > 0 ? (profit < 0 ? 'var(--error)' : 'var(--success)') : 'var(--fg-3)' }}>{value > 0 ? rm(profit) : '—'}</div>
+                      <div className="meta">{m != null ? `${m.toFixed(1)}% margin` : 'No quotation'}</div>
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--surface-2)', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {line('Project value', value > 0 ? rm(value) : '—')}
+                    {line('− Contractor fees', rm(p.committed || 0) + ((p.released || 0) < (p.committed || 0) ? ` (${rm(p.released || 0)} released)` : ''))}
+                    {line('− Staff commission', rm(comm) + (comm > 0 && commReleased < comm ? ` (${rm(commReleased)} released)` : ''))}
+                    {mine != null && mine > 0 && line('   of which yours', rm(mine), { style: { fontSize: 12 } })}
+                    {(p.received || 0) > 0 && line('Collected from client', rm(p.received), { style: { fontSize: 12 } })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </div>
   );
