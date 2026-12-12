@@ -1060,7 +1060,7 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
         const patch = allReleased ? { items: newItems, status: 'released' } : { items: newItems };
         if (onEdit) await onEdit(pay.id, patch);
         setPayments(ps => ps.map(p => (p.id === pay.id ? { ...p, ...patch } : p)));
-        setToast(action === 'release' ? `Released ${rm(pay.items[itemIndex].amount)} · ${pay.items[itemIndex].title}` : `${pay.items[itemIndex].title} on hold`);
+        { const nm = String(pay.items[itemIndex].title || '').trim() || (pay.items.length > 1 ? `Stage ${itemIndex + 1}` : pay.contractor); setToast(action === 'release' ? `Released ${rm(pay.items[itemIndex].amount)} · ${nm}` : `${nm} on hold`); }
       } else {
         if (onSetStatus) await onSetStatus(pay.id, status);
         setPayments(ps => ps.map(p => (p.id === pay.id ? { ...p, status, date: action === 'release' ? 'Released just now' : 'On hold' } : p)));
@@ -1148,41 +1148,61 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
                         )}
                       </div>
                     </div>
-                    <div className="inh-row__sub">{p.stage}</div>
-                    {p.items && p.items.length > 0 && (
-                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {p.items.map((it, ix) => {
-                          const st = it.status || 'pending';
-                          return (
-                            <div key={ix} style={{ display: 'flex', flexDirection: 'column', gap: 5, paddingBottom: 6, borderBottom: ix < p.items.length - 1 ? '1px dashed var(--border)' : 'none' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                                <span style={{ color: 'var(--fg-1)' }}>· {it.title}</span>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                  <span style={{ fontWeight: 700 }}>{rm(it.amount)}</span>
-                                  <Pill status={st} />
-                                </div>
-                              </div>
-                              {onSetStatus && (st === 'pending' || st === 'overdue' || st === 'hold') && (
-                                <div style={{ display: 'flex', gap: 6 }}>
-                                  <Btn variant="charcoal" size="sm" icon="check" onClick={(e) => { e.stopPropagation(); setConfirm({ pay: p, action: 'release', itemIndex: ix }); }}>Release</Btn>
-                                  {st !== 'hold' && <Btn variant="ghost" size="sm" icon="pause" onClick={(e) => { e.stopPropagation(); setConfirm({ pay: p, action: 'hold', itemIndex: ix }); }}>Hold</Btn>}
-                                </div>
-                              )}
+                    {p.stage && <div className="inh-row__sub">{p.stage}</div>}
+                    {(() => {
+                      const items = Array.isArray(p.items) ? p.items : [];
+                      const open = (st) => st === 'pending' || st === 'overdue' || st === 'hold';
+                      // One unnamed stage for the full amount is just the payment
+                      // itself — don't repeat the amount and pill twice.
+                      const single = items.length === 1 && !String(items[0].title || '').trim()
+                        && Math.abs((Number(items[0].amount) || 0) - (Number(p.amount) || 0)) < 0.005;
+                      const showItems = items.length > 0 && !single;
+                      const status = single ? (items[0].status || p.status) : p.status;
+                      const relN = items.filter(it => it.status === 'released').length;
+                      const actionIx = single ? 0 : undefined;
+                      return (
+                        <>
+                          {showItems && (
+                            <div style={{ marginTop: 10, background: 'var(--surface-2)', borderRadius: 10, padding: '2px 12px' }}>
+                              {items.map((it, ix) => {
+                                const st = it.status || 'pending';
+                                const label = String(it.title || '').trim() || `Stage ${ix + 1}`;
+                                return (
+                                  <div key={ix} style={{ padding: '8px 0', borderTop: ix ? '1px dashed var(--border-strong)' : 'none' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                                      <span style={{ color: String(it.title || '').trim() ? 'var(--fg-1)' : 'var(--fg-2)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                                        <span style={{ fontWeight: 700 }}>{rm(it.amount)}</span>
+                                        <Pill status={st} />
+                                      </div>
+                                    </div>
+                                    {onSetStatus && open(st) && (
+                                      <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                                        <Btn variant="charcoal" size="sm" icon="check" onClick={(e) => { e.stopPropagation(); setConfirm({ pay: p, action: 'release', itemIndex: ix }); }}>Release</Btn>
+                                        {st !== 'hold' && <Btn variant="ghost" size="sm" icon="pause" onClick={(e) => { e.stopPropagation(); setConfirm({ pay: p, action: 'hold', itemIndex: ix }); }}>Hold</Btn>}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
-                      <span className="meta">{p.date} · {p.method}</span>
-                      <Pill status={p.status} />
-                    </div>
-                    {onSetStatus && !(p.items && p.items.length) && (p.status === 'pending' || p.status === 'overdue' || p.status === 'hold') && (
-                      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-                        <Btn variant="charcoal" size="sm" icon="check" onClick={(e) => { e.stopPropagation(); setConfirm({ pay: p, action: 'release' }); }}>Approve &amp; release</Btn>
-                        {p.status !== 'hold' && <Btn variant="ghost" size="sm" icon="pause" onClick={(e) => { e.stopPropagation(); setConfirm({ pay: p, action: 'hold' }); }}>Hold</Btn>}
-                      </div>
-                    )}
+                          )}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 10 }}>
+                            <span className="meta">
+                              {[p.date, p.method].filter(Boolean).join(' · ')}
+                              {showItems && <> · {relN} of {items.length} {items.length === 1 ? "stage" : "stages"} released</>}
+                            </span>
+                            <Pill status={status} />
+                          </div>
+                          {onSetStatus && !showItems && open(status) && (
+                            <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                              <Btn variant="charcoal" size="sm" icon="check" onClick={(e) => { e.stopPropagation(); setConfirm({ pay: p, action: 'release', itemIndex: actionIx }); }}>Approve &amp; release</Btn>
+                              {status !== 'hold' && <Btn variant="ghost" size="sm" icon="pause" onClick={(e) => { e.stopPropagation(); setConfirm({ pay: p, action: 'hold', itemIndex: actionIx }); }}>Hold</Btn>}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                     {!onSetStatus && p.status === 'pending' && (
                       <div style={{ marginTop: 10, fontSize: 12, color: 'var(--warning)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5 }}>
                         <Icon name="clock" size={13} color="var(--warning)" /> Awaiting owner approval
@@ -1216,7 +1236,8 @@ export function FeesDetailScreen({ project, payments: paymentsProp = INH_DATA.pa
             {(() => {
               const isItem = confirm.itemIndex != null;
               const amt = isItem ? confirm.pay.items[confirm.itemIndex].amount : confirm.pay.amount;
-              const to = isItem ? `${confirm.pay.items[confirm.itemIndex].title} — ${confirm.pay.contractor}` : confirm.pay.contractor;
+              const itTitle = isItem ? String(confirm.pay.items[confirm.itemIndex].title || '').trim() : '';
+              const to = isItem && itTitle ? `${itTitle} — ${confirm.pay.contractor}` : isItem && confirm.pay.items.length > 1 ? `Stage ${confirm.itemIndex + 1} — ${confirm.pay.contractor}` : confirm.pay.contractor;
               return confirm.action === 'release'
                 ? <>You're releasing <b style={{ color: 'var(--fg-1)' }}>{rm(amt)}</b> to {to}. This is logged and cannot be undone.</>
                 : <>Hold the {rm(amt)} payment to {to}? You can release it later.</>;
